@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Plant Greenhouse</title>
+    <style>
+        body { font-family: Arial, sans-serif; background-color: #f4f4f9; text-align: center; padding: 20px; }
+        #loginForm, #dashboard { max-width: 400px; margin: 0 auto; background: white; padding: 20px; border-radius: 10px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); }
+        input { width: 90%; padding: 10px; margin: 10px 0; border: 1px solid #ddd; border-radius: 5px; }
+        button { width: 100%; padding: 10px; background-color: #28a745; color: white; border: none; border-radius: 5px; cursor: pointer; font-size: 16px; }
+        button:hover { background-color: #218838; }
+        button#logoutBtn { background-color: #dc3545; margin-top: 20px; }
+        
+        /* Tampilan Card Sensor */
+        .card { background: #e9ecef; margin: 15px 0; padding: 15px; border-radius: 8px; border-left: 5px solid #28a745; text-align: left; }
+        .card h3 { margin: 0 0 10px; font-size: 18px; color: #333; }
+        .value { font-size: 24px; font-weight: bold; color: #007bff; }
+        .status { display: block; margin-top: 5px; font-size: 14px; color: #666; font-style: italic; }
+    </style>
+</head>
+<body>
+
+    <div id="loginForm">
+        <h2>Login Greenhouse</h2>
+        <p>Silakan login untuk akses monitoring</p>
+        <input type="email" id="email" placeholder="Email (sesuai Authentication Firebase)">
+        <input type="password" id="password" placeholder="Password">
+        <button id="loginBtn">Login</button>
+    </div>
+
+    <div id="dashboard" style="display:none;">
+        <h1>Smart Greenhouse</h1>
+        
+        <div class="card">
+            <h3>Kelembaban Tanah</h3>
+            <div id="soilMoisture" class="value">--%</div>
+            <span id="soilStatus" class="status">Menunggu data...</span>
+        </div>
+
+        <div class="card">
+            <h3>Tingkat Cahaya</h3>
+            <div id="lightLevel" class="value">--%</div>
+            <span id="lightStatus" class="status">Menunggu data...</span>
+        </div>
+
+        <div class="card">
+            <h3>Gerakan (PIR)</h3>
+            <div id="motion" class="value">--</div>
+            <span id="motionStatus" class="status">Menunggu data...</span>
+        </div>
+
+        <button id="logoutBtn">Logout</button>
+    </div>
+
+    <script type="module">
+        // Import Library Firebase (Versi Modular/Terbaru)
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+        import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+        import { getDatabase, ref, onValue } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
+
+        // --- 1. KONFIGURASI FIREBASE ---
+        // (Ambil data ini dari Firebase Console > Project Settings > General > Your Apps)
+        const firebaseConfig = {
+            apiKey: "AIzaSyCUJ1L8H9XxpmNYRHLyX1fAxWLEiRj7Syw",
+            authDomain: "tugas-m11-133ad.firebaseapp.com",
+            databaseURL: "https://tugas-m11-133ad-default-rtdb.firebaseio.com",
+            projectId: "tugas-m11-133ad",
+            storageBucket: "tugas-m11-133ad.firebasestorage.app",
+            messagingSenderId: "36601908932",
+            appId: "1:36601908932:web:231ef9aa99de3963d70391",
+            measurementId: "G-1X85VM5LKR"
+        };
+
+        // Initialize Firebase
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getDatabase(app);
+
+        // --- 2. LOGIC LOGIN & LOGOUT [cite: 436-454] ---
+        const loginForm = document.getElementById("loginForm");
+        const dashboard = document.getElementById("dashboard");
+        const emailInput = document.getElementById("email");
+        const passInput = document.getElementById("password");
+
+        // Cek status login saat halaman dibuka
+        onAuthStateChanged(auth, (user) => {
+            if (user) {
+                // User sedang login
+                loginForm.style.display = "none";
+                dashboard.style.display = "block";
+                listenToSensors(); // Mulai baca sensor
+            } else {
+                // User belum login
+                loginForm.style.display = "block";
+                dashboard.style.display = "none";
+            }
+        });
+
+        // Tombol Login
+        document.getElementById("loginBtn").addEventListener("click", () => {
+            const email = emailInput.value;
+            const pass = passInput.value;
+            
+            signInWithEmailAndPassword(auth, email, pass)
+                .then((userCredential) => {
+                    alert("Login Berhasil!");
+                })
+                .catch((error) => {
+                    alert("Login Gagal: " + error.message);
+                });
+        });
+
+        // Tombol Logout
+        document.getElementById("logoutBtn").addEventListener("click", () => {
+            signOut(auth).then(() => {
+                alert("Berhasil Logout");
+            }).catch((error) => {
+                console.error(error);
+            });
+        });
+
+        // --- 3. MENAMPILKAN DATA SENSOR REALTIME [cite: 455-482] ---
+        function listenToSensors() {
+            const sensorRef = ref(db, 'greenhouse/sensors');
+            
+            onValue(sensorRef, (snapshot) => {
+                const d = snapshot.val();
+                if (d) {
+                    // Update UI jika data ada
+                    updateSoil(d.soilMoisture);
+                    updateLight(d.lightLevel);
+                    updateMotion(d.motion);
+                }
+            });
+        }
+
+        function updateSoil(value) {
+            document.getElementById("soilMoisture").innerText = value + "%";
+            // Logika status: <30 Kering, <70 Cukup, Sisanya Basah
+            const status = value < 30 ? "Kering - Perlu Air!" : (value < 70 ? "Cukup Lembab" : "Sangat Basah");
+            document.getElementById("soilStatus").innerText = status;
+            
+            // Ubah warna teks status biar keren
+            document.getElementById("soilStatus").style.color = value < 30 ? "red" : "green";
+        }
+
+        function updateLight(value) {
+            document.getElementById("lightLevel").innerText = value + "%";
+            const status = value < 30 ? "Redup / Malam" : (value < 70 ? "Cukup Terang" : "Sangat Terang");
+            document.getElementById("lightStatus").innerText = status;
+        }
+
+        function updateMotion(value) {
+            // Value dari Arduino berupa true/false (boolean)
+            const text = value ? "TERDETEKSI!" : "Tidak ada";
+            document.getElementById("motion").innerText = text;
+            
+            const statusText = value ? "Ada pergerakan terdeteksi" : "Aman terkendali";
+            document.getElementById("motionStatus").innerText = statusText;
+            
+            // Ubah warna jika ada gerakan
+            document.getElementById("motion").style.color = value ? "red" : "#007bff";
+        }
+    </script>
+</body>
+</html>
